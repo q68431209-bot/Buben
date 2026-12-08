@@ -1030,6 +1030,63 @@ def gui_panel():
 
     fam = P["font"][0]
 
+    # --- ВСТАВКА ССЫЛКИ ИЗ БУФЕРА ОБМЕНА ВО ВСЕ ПОЛЯ ВВОДА ---
+    # По-умолчанию Tk на Windows вставляет через <Control-v>, но Ctrl+Shift+V,
+    # Shift+Insert и шифрованные клавиатурные события часто не доходят, поэтому
+    # вставка читается из буфера обмена напрямую. Работает для Entry и Text.
+    def _paste_into(widget):
+        try:
+            data = widget.selection_get(selection="CLIPBOARD")
+        except Exception:
+            return "break"          # буфер пуст или недоступен
+        if not data:
+            return "break"
+        # перевод строк: в поле вставки многострочный текст склеиваем в одну строку
+        data = data.replace("\r\n", "\n").replace("\r", "\n").strip()
+        is_text = isinstance(widget, tk.Text)
+        if not is_text:
+            data = " ".join(data.split("\n"))
+        try:
+            if is_text:
+                if str(widget.cget("state")) == "disabled":
+                    widget.configure(state="normal")
+                    was_disabled = True
+                else:
+                    was_disabled = False
+                widget.mark_set("insert", "insert")
+                try:
+                    widget.delete("sel.first", "sel.last")
+                except tk.TclError:
+                    pass
+            else:
+                was_disabled = False
+                try:
+                    if not widget.editable():
+                        return "break"
+                except Exception:
+                    pass
+                try:
+                    widget.delete("sel.first", "sel.last")
+                except tk.TclError:
+                    pass
+            widget.insert("insert", data)
+            widget.focus_set()
+            if was_disabled:
+                widget.configure(state="disabled")
+        except tk.TclError:
+            pass
+        return "break"
+
+    for _cls in ("Entry", "TEntry", "Text", "ttk::Entry"):
+        try:
+            root.bind_class(_cls, "<<Paste>>", lambda e: _paste_into(e.widget))
+            root.bind_class(_cls, "<Control-v>", lambda e: _paste_into(e.widget))
+            # Ctrl+Shift+V приходит как заглавная "V" с зажатым Shift
+            root.bind_class(_cls, "<Control-V>", lambda e: _paste_into(e.widget))
+            root.bind_class(_cls, "<Shift-Insert>", lambda e: _paste_into(e.widget))
+        except Exception:
+            pass
+
     def _make_text(parent, font):
         """Текст + тёмный ttk-scrollbar: tk.Scrollbar на Windows рисуется белым."""
         wrap = tk.Frame(parent, bg=P["field"], highlightthickness=1,
@@ -1135,12 +1192,16 @@ def gui_panel():
     def show_menu(event, widget):
         m = tk.Menu(root, tearoff=0)
         m.add_command(label="Копировать", command=lambda: widget.event_generate("<<Copy>>"))
-        m.add_command(label="Вставить", command=lambda: widget.event_generate("<<Paste>>"))
+        m.add_command(label="Вставить", command=lambda: _paste_into(widget))
         m.post(event.x_root, event.y_root)
 
     if output_box is not None:
         output_box.bind("<Button-3>", lambda e: show_menu(e, output_box))
         entry.bind("<Button-3>", lambda e: show_menu(e, entry))
+        # Вставка в терминал и логи по Ctrl+V / Shift+Insert
+        for _w in (entry, output_box):
+            for _seq in ("<Control-v>", "<Control-V>", "<Shift-Insert>"):
+                _w.bind(_seq, lambda e: _paste_into(e.widget))
 
     # ВКЛАДКА: ЭКРАН
     if Settings["ENABLE_SCREEN"]:
@@ -1542,7 +1603,8 @@ def gui_panel():
         link_form.columnconfigure(0, weight=3)
         link_form.columnconfigure(1, weight=1)
         link_form.columnconfigure(2, weight=1)
-        link_form.columnconfigure(3, weight=1)
+        link_form.columnconfigure(3, weight=0)
+        link_form.columnconfigure(4, weight=1)
 
         tk.Label(link_form, text="Ссылка", font=(P["font"][0], 9),
                  fg=P["muted"], anchor="w").grid(
@@ -1553,19 +1615,28 @@ def gui_panel():
         tk.Label(link_form, text="Пауза, с", font=(P["font"][0], 9),
                  fg=P["muted"], anchor="w").grid(
             row=0, column=2, sticky="w", padx=(0, 6), pady=(0, 2))
+        tk.Label(link_form, text=" ", font=(P["font"][0], 9)).grid(
+            row=0, column=3, sticky="w", pady=(0, 2))
 
         url_var = tk.StringVar(value="https://max.ru/")
         count_var = tk.StringVar(value="1")
         delay_var = tk.StringVar(value="0")
-        ttk.Entry(link_form, textvariable=url_var, width=26).grid(
-            row=1, column=0, sticky="ew", padx=(0, 6))
+        url_entry = ttk.Entry(link_form, textvariable=url_var, width=26)
+        url_entry.grid(row=1, column=0, sticky="ew", padx=(0, 6))
+        # Вставка ссылки: Ctrl+V / Ctrl+Shift+V / Shift+Insert + кнопка «Вставить»
+        for _seq in ("<Control-v>", "<Control-V>", "<Shift-Insert>", "<<Paste>>"):
+            url_entry.bind(_seq, lambda e: _paste_into(e.widget))
+        ttk.Button(link_form, text="Вставить", style="Ghost.TButton",
+                   command=lambda: (_paste_into(url_entry),
+                                    url_entry.focus_set())).grid(
+            row=1, column=3, sticky="ew", padx=(6, 0))
         ttk.Entry(link_form, textvariable=count_var, width=7).grid(
             row=1, column=1, sticky="ew", padx=(0, 6))
         ttk.Entry(link_form, textvariable=delay_var, width=7).grid(
             row=1, column=2, sticky="ew", padx=(0, 6))
         ttk.Button(link_form, text="Открыть ссылку", style="Primary.TButton",
                    command=do_open_link).grid(
-            row=0, column=3, rowspan=2, sticky="nsew", padx=(6, 0))
+            row=0, column=4, rowspan=2, sticky="nsew", padx=(6, 0))
 
         tk.Label(tab_link,
                  text="Ссылка открывается в браузере по умолчанию на выбранном "
